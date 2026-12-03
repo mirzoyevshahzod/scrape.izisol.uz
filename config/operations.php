@@ -144,6 +144,22 @@ return [
             ],
         ],
 
+        // Kompaniya tekshiruvi sahifasidan (fayl yuklab) ishga tushiriladi — Boshqaruv'da ko'rinmaydi
+        'company-check' => [
+            'label' => 'Kompaniya tekshiruvi',
+            'description' => 'Excel\'dagi avtoraqamlar kompaniyasini Mintrans\'dagi amaldagi litsenziya bilan solishtirib, farq qilganlarini auto_import_template formatida chiqarish.',
+            'icon' => 'fa-building-circle-check',
+            'permission' => 'page.company-check',
+            'hidden' => true,
+            // 8 soat (queue retry_after 30000 dan kichik): ~32 ming raqam ~5 soat; uzilsa "Davom ettirish"
+            'timeout' => 28800,
+            'commands' => [
+                ['company-check:mintrans', ['file' => '{file}', '--run' => '{run}', '--resume' => '{resume}']],
+                ['company-check:inn', ['--run' => '{run}']],
+                ['company-check:export', ['--run' => '{run}', '--output' => '{result}']],
+            ],
+        ],
+
         // Spot.uz tadbirlari sahifasidagi "Qidirish" tugmasi — Boshqaruv'da ko'rinmaydi
         'spot-events' => [
             'label' => 'Spot.uz tadbirlari',

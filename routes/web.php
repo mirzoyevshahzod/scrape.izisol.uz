@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\RoleController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\CompanyCheckController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\HomeController;
 use App\Http\Controllers\MintransController;
@@ -25,6 +26,17 @@ Route::post('/logout', [LoginController::class, 'logout'])->middleware('auth')->
 Route::middleware('auth')->group(function () {
     // Default index route
     Route::get('/', DashboardController::class)->name('home');
+
+    // Kompaniya tekshiruvi: Excel'dagi kompaniya <-> Mintrans'dagi amaldagi litsenziya (queue orqali)
+    Route::prefix('company-check')->name('company-check.')->middleware('permission:page.company-check')->group(function () {
+        Route::get('/', [CompanyCheckController::class, 'index'])->name('index');
+        Route::post('/start', [CompanyCheckController::class, 'start'])->name('start');
+        Route::get('/runs', [CompanyCheckController::class, 'runs'])->name('runs');
+        Route::get('/runs/{run}', [CompanyCheckController::class, 'show'])->name('show');
+        Route::get('/runs/{run}/download', [CompanyCheckController::class, 'download'])->name('download');
+        Route::post('/runs/{run}/resume', [CompanyCheckController::class, 'resume'])->name('resume');
+        Route::get('/ping', [CompanyCheckController::class, 'ping'])->name('ping');
+    });
 
     // Mintrans Avtoraqam: Excel -> Mintrans API -> natija Excel (queue orqali)
     Route::prefix('mintrans-auto')->name('mintrans.')->middleware('permission:page.mintrans-auto')->group(function () {

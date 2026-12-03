@@ -42,6 +42,8 @@ return [
                 'description' => 'Bazadagi avtomobillar ro\'yxati.'],
             ['label' => 'Mintrans Avtoraqam', 'route' => 'mintrans.index', 'match' => 'mintrans.*', 'icon' => 'fa-id-card', 'permission' => 'page.mintrans-auto',
                 'description' => 'Excel\'dagi avtoraqamlar bo\'yicha Mintrans litsenziya ma\'lumotlari.'],
+            ['label' => 'Kompaniya tekshiruvi', 'route' => 'company-check.index', 'match' => 'company-check.*', 'icon' => 'fa-building-circle-check', 'permission' => 'page.company-check',
+                'description' => 'Excel\'dagi mashina kompaniyasini Mintrans\'dagi amaldagi litsenziya bilan solishtirish.'],
             ['label' => 'Spot.uz tadbirlari', 'route' => 'spot-events.index', 'match' => 'spot-events.*', 'icon' => 'fa-calendar-days', 'permission' => 'page.spot-events',
                 'description' => 'spot.uz\'dagi B2B, forum va boshqa kerakli tadbirlar, Telegram\'ga yuborilganlari.'],
         ],
