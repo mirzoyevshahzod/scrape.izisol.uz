@@ -22,6 +22,7 @@ final class Permissions
             'page.autos' => 'Autos',
             'page.mintrans-auto' => 'Mintrans Avtoraqam',
             'page.company-check' => 'Kompaniya tekshiruvi',
+            'page.checkpoint-send' => 'Ngrok\'ga yuborish',
             'page.spot-events' => 'Spot.uz tadbirlari',
             'page.qozoq' => 'Qozoq Scraper',
             'page.check-qozoq' => 'Qozoq Tekshirilgan',

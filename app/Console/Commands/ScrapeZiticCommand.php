@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\SendsCheckpointRecords;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -11,16 +12,20 @@ use App\Models\Auto;
 
 class ScrapeZiticCommand extends Command
 {
-    protected $signature = 'scrape:zitic-command';
+    use SendsCheckpointRecords;
+
+    protected $signature = 'scrape:zitic-command
+        {--api-url= : Natijalar yuboriladigan domen (berilmasa "Ngrok\'ga yuborish" sahifasida saqlangani)}';
 
     protected $description =
         'Scrape zitic.ru via HTML, save Excel and send records to API';
 
-    private string $apiUrl =
-        'https://358b-93-188-81-10.ngrok-free.app/api/checkpoints/queue-records';
-
     public function handle()
     {
+        if (! $this->resolveCheckpointEndpoint()) {
+            return self::FAILURE;
+        }
+
         $this->info("🚀 Zitic saytiga ulanmoqda...");
 
         try {
@@ -428,71 +433,6 @@ class ScrapeZiticCommand extends Command
             return Command::FAILURE;
         }
 
-        return Command::SUCCESS;
-    }
-
-    /*
-     * ==============================
-     * SEND RECORDS TO API
-     * ==============================
-     */
-    private function sendRecordsToApi(
-        array $records
-    ): int {
-
-        try {
-
-            $response = Http::timeout(60)
-                ->retry(3, 1000)
-                ->acceptJson()
-                ->withHeaders([
-                    'X-API-KEY' =>
-                        config(
-                            'services.checkpoint_scraper.api_key'
-                        ),
-                ])
-                ->post(
-                    $this->apiUrl,
-                    [
-                        'records' => $records,
-                    ]
-                );
-
-        } catch (\Throwable $e) {
-
-            $this->error(
-                'API request xatosi: ' .
-                $e->getMessage()
-            );
-
-            return 0;
-        }
-
-        if (! $response->successful()) {
-
-            $this->error(
-                'API HTTP error: ' .
-                $response->status()
-            );
-
-            $this->error(
-                'Response: ' .
-                $response->body()
-            );
-
-            return 0;
-        }
-
-        $data =
-            $response->json();
-
-        $this->info(
-            'API response: ' .
-            $response->body()
-        );
-
-        return (int) (
-            $data['written'] ?? 0
-        );
+        return $this->apiExitCode();
     }
 }

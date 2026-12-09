@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\RoleController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\CheckpointSendController;
 use App\Http\Controllers\CompanyCheckController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\HomeController;
@@ -36,6 +37,16 @@ Route::middleware('auth')->group(function () {
         Route::get('/runs/{run}/download', [CompanyCheckController::class, 'download'])->name('download');
         Route::post('/runs/{run}/resume', [CompanyCheckController::class, 'resume'])->name('resume');
         Route::get('/ping', [CompanyCheckController::class, 'ping'])->name('ping');
+    });
+
+    // Ngrok'ga yuborish: barcha chegara navbati scraping'lari -> admin kiritgan domen (queue orqali)
+    Route::prefix('checkpoint-send')->name('checkpoint-send.')->middleware('permission:page.checkpoint-send')->group(function () {
+        Route::get('/', [CheckpointSendController::class, 'index'])->name('index');
+        Route::post('/url', [CheckpointSendController::class, 'saveUrl'])->name('url');
+        Route::post('/start', [CheckpointSendController::class, 'start'])->name('start');
+        Route::post('/ping', [CheckpointSendController::class, 'ping'])->name('ping');
+        Route::get('/runs', [CheckpointSendController::class, 'runs'])->name('runs');
+        Route::get('/runs/{run}', [CheckpointSendController::class, 'show'])->name('show');
     });
 
     // Mintrans Avtoraqam: Excel -> Mintrans API -> natija Excel (queue orqali)

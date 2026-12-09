@@ -3,21 +3,26 @@
 namespace App\Console\Commands;
 
 use Carbon\Carbon;
+use App\Console\Commands\Concerns\SendsCheckpointRecords;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\DomCrawler\Crawler;
 
 class QozoqScraping extends Command
 {
-    protected $signature = 'qozoq:scrape';
+    use SendsCheckpointRecords;
+
+    protected $signature = 'qozoq:scrape
+        {--api-url= : Natijalar yuboriladigan domen (berilmasa "Ngrok\'ga yuborish" sahifasida saqlangani)}';
 
     protected $description = 'Scrape all Qozoq checkpoints and send all vehicle records to API';
 
-    private string $apiUrl =
-        'https://358b-93-188-81-10.ngrok-free.app/api/checkpoints/queue-records';
-
     public function handle()
     {
+        if (! $this->resolveCheckpointEndpoint()) {
+            return self::FAILURE;
+        }
+
         set_time_limit(0);
 
         $this->info('Qozoq scraping boshlandi...');
@@ -252,7 +257,7 @@ class QozoqScraping extends Command
         $this->info("API written: {$totalSent}");
         $this->info('========================================');
 
-        return self::SUCCESS;
+        return $this->apiExitCode();
     }
 
     /**
@@ -312,57 +317,6 @@ class QozoqScraping extends Command
 
             return null;
         }
-    }
-
-    /**
-     * Recordlarni API'ga batch qilib yuboradi.
-     */
-    private function sendRecordsToApi(array $records): int
-    {
-        try {
-
-            $response = Http::timeout(60)
-                ->retry(3, 1000)
-                ->acceptJson()
-                ->withHeaders([
-                    'X-API-KEY' => config('services.checkpoint_scraper.api_key'),
-                ])
-                ->post(
-                    $this->apiUrl,
-                    [
-                        'records' => $records,
-                    ]
-                );
-
-        } catch (\Throwable $e) {
-
-            $this->error(
-                'API request xatosi: ' . $e->getMessage()
-            );
-
-            return 0;
-        }
-
-        if (!$response->successful()) {
-
-            $this->error(
-                'API HTTP error: ' . $response->status()
-            );
-
-            $this->error(
-                'Response: ' . $response->body()
-            );
-
-            return 0;
-        }
-
-        $data = $response->json();
-
-        $this->info(
-            'API response: ' . $response->body()
-        );
-
-        return (int) ($data['written'] ?? 0);
     }
 
     /**

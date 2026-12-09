@@ -24,6 +24,8 @@ return [
     [
         'title' => 'Scraping',
         'items' => [
+            ['label' => 'Ngrok\'ga yuborish', 'route' => 'checkpoint-send.index', 'match' => 'checkpoint-send.*', 'icon' => 'fa-satellite-dish', 'permission' => 'page.checkpoint-send',
+                'description' => 'Qozoq, Belarus, Zitic va Turkiya navbatlarini scraping qilib, ngrok URL\'ga yuborish.'],
             ['label' => 'Qozoq Scraper', 'route' => 'qozoq.index', 'icon' => 'fa-truck-moving', 'permission' => 'page.qozoq',
                 'description' => 'Qoldau checkpoint\'lari bo\'yicha navbatdagi mashinalar.'],
             ['label' => 'Qozoq Tekshirilgan', 'route' => 'check.qozoq', 'icon' => 'fa-clipboard-check', 'permission' => 'page.check-qozoq',

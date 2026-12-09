@@ -160,6 +160,23 @@ return [
             ],
         ],
 
+        // "Ngrok'ga yuborish" sahifasidan ishga tushiriladi — Boshqaruv'da ko'rinmaydi.
+        // {url} — bosilgan paytda saqlangan domen; har bir buyruq recordlarni shu manzilga yuboradi.
+        'checkpoint-send' => [
+            'label' => 'Ngrok\'ga yuborish',
+            'description' => 'Qozoq (Qoldau), Belarus, Zitic va Turkiya navbatlarini scraping qilib, recordlarni ngrok URL\'ga yuboradi.',
+            'icon' => 'fa-satellite-dish',
+            'permission' => 'page.checkpoint-send',
+            'hidden' => true,
+            'timeout' => 14400, // 4 soat: Qoldau'ning barcha sahifalari uzoq davom etishi mumkin
+            'commands' => [
+                ['qozoq:scrape', ['--api-url' => '{url}']],
+                ['scrape:belarus-queue', ['--api-url' => '{url}']],
+                ['scrape:zitic-command', ['--api-url' => '{url}']],
+                ['scrape:turkey-command', ['--api-url' => '{url}']],
+            ],
+        ],
+
         // Spot.uz tadbirlari sahifasidagi "Qidirish" tugmasi — Boshqaruv'da ko'rinmaydi
         'spot-events' => [
             'label' => 'Spot.uz tadbirlari',

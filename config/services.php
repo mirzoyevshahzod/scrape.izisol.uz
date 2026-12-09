@@ -44,6 +44,8 @@ return [
 
     'checkpoint_scraper' => [
         'api_key' => env('CHECKPOINT_SCRAPER_API_KEY'),
+        // "Ngrok'ga yuborish" sahifasida domen saqlanmagan bo'lsa ishlatiladi
+        'url' => env('CHECKPOINT_SCRAPER_URL'),
     ],
 
     'warehouse' => [
