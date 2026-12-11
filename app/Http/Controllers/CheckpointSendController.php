@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Jobs\RunOperationJob;
 use App\Models\JobRun;
+use App\Models\Setting;
 use App\Support\Checkpoints\CheckpointApi;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,6 +20,10 @@ use Illuminate\View\View;
  * queue orqali ketma-ket ishlaydi va recordlarni
  * {domen}/api/checkpoints/queue-records'ga yuboradi
  * (config/operations.php → checkpoint-send).
+ *
+ * "Har soatda avtomatik yuborish" bo'limi: checkpoint:auto-send jadval bo'yicha
+ * xuddi shu scraping'larni o'z manzili (standart izitruck.uz) va API kaliti
+ * bilan yuboradi; bu yerda manzil, kalit va yoqish/o'chirish saqlanadi.
  */
 class CheckpointSendController extends Controller
 {
@@ -34,6 +39,7 @@ class CheckpointSendController extends Controller
             'baseUrl' => CheckpointApi::baseUrl(),
             'path' => CheckpointApi::PATH,
             'hasApiKey' => filled(config('services.checkpoint_scraper.api_key')),
+            'auto' => $this->autoSettings(),
             'steps' => array_map(fn ($command) => ['command' => $command, 'label' => self::stepLabel($command)], $commands),
         ]);
     }
@@ -56,7 +62,53 @@ class CheckpointSendController extends Controller
         $baseUrl = $this->validatedUrl($request);
         CheckpointApi::save($baseUrl);
 
-        $run = Cache::lock('operations:run:' . self::OPERATION, 10)->block(5, function () use ($request, $baseUrl) {
+        return $this->queueRun($request, ['url' => $baseUrl]);
+    }
+
+    /** Avtomatik yuborish sozlamalari: manzil, API kaliti (bo'sh qoldirilsa — o'zgarmaydi), yoqilgan/o'chirilgan */
+    public function saveAuto(Request $request): JsonResponse
+    {
+        $baseUrl = $this->validatedUrl($request);
+        $validated = $request->validate([
+            'key' => ['nullable', 'string', 'max:255'],
+            'clear_key' => ['nullable', 'boolean'],
+            'enabled' => ['required', 'boolean'],
+        ]);
+
+        Setting::put(CheckpointApi::AUTO_URL, $baseUrl);
+        Setting::put(CheckpointApi::AUTO_ENABLED, $request->boolean('enabled') ? '1' : '0');
+
+        if (filled($validated['key'] ?? null)) {
+            Setting::put(CheckpointApi::AUTO_KEY, trim($validated['key']));
+        } elseif ($request->boolean('clear_key')) {
+            Setting::put(CheckpointApi::AUTO_KEY, null);
+        }
+
+        return response()->json([
+            'message' => $request->boolean('enabled')
+                ? 'Saqlandi — har soatda ' . CheckpointApi::endpoint($baseUrl) . ' manziliga yuboriladi.'
+                : 'Saqlandi — avtomatik yuborish o\'chirilgan.',
+            'auto' => $this->autoSettings(),
+        ]);
+    }
+
+    /** Avtomatik manzil va kalit ishlayaptimi (saqlangan sozlamalar bilan) */
+    public function pingAuto(): JsonResponse
+    {
+        return response()->json(CheckpointApi::ping(CheckpointApi::autoUrl()));
+    }
+
+    /** Avtomatik manzilga hozir yuborish (soat boshini kutmasdan) */
+    public function startAuto(Request $request): JsonResponse
+    {
+        return $this->queueRun($request, ['url' => CheckpointApi::autoUrl(), 'auto' => true]);
+    }
+
+    private function queueRun(Request $request, array $params): JsonResponse
+    {
+        $baseUrl = $params['url'];
+
+        $run = Cache::lock('operations:run:' . self::OPERATION, 10)->block(5, function () use ($request, $params) {
             if (JobRun::where('operation', self::OPERATION)->active()->exists()) {
                 return null;
             }
@@ -65,7 +117,7 @@ class CheckpointSendController extends Controller
                 'operation' => self::OPERATION,
                 'status' => JobRun::QUEUED,
                 'user_id' => $request->user()->id,
-                'params' => ['url' => $baseUrl],
+                'params' => $params,
             ]);
         });
 
@@ -80,6 +132,19 @@ class CheckpointSendController extends Controller
             'url' => $baseUrl,
             'run' => $this->present($run),
         ], 202);
+    }
+
+    /** Sahifa uchun: kalitning o'zi emas, faqat oxirgi 4 belgisi */
+    private function autoSettings(): array
+    {
+        $key = CheckpointApi::autoKey();
+
+        return [
+            'url' => CheckpointApi::autoUrl(),
+            'endpoint' => CheckpointApi::endpoint(CheckpointApi::autoUrl()),
+            'enabled' => CheckpointApi::autoEnabled(),
+            'key_hint' => $key !== null ? '…' . mb_substr($key, -4) : null,
+        ];
     }
 
     /** Kiritilgan (saqlanmagan bo'lsa ham) manzil ishlayaptimi */
@@ -125,6 +190,7 @@ class CheckpointSendController extends Controller
         return [
             'id' => $run->id,
             'url' => $run->params['url'] ?? null,
+            'auto' => ! empty($run->params['auto']),
             'status' => $stale ? 'stale' : $run->status,
             'active' => $isActive && ! $stale,
             'steps' => $this->steps($run, $isActive && ! $stale),

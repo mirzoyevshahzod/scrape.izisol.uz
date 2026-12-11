@@ -12,7 +12,7 @@ use Throwable;
  */
 trait SendsCheckpointRecords
 {
-    private ?string $checkpointEndpoint = null;
+    private ?string $checkpointBaseUrl = null;
 
     private int $apiFailures = 0;
 
@@ -30,8 +30,8 @@ trait SendsCheckpointRecords
             return false;
         }
 
-        $this->checkpointEndpoint = CheckpointApi::endpoint($base);
-        $this->line("API: {$this->checkpointEndpoint}");
+        $this->checkpointBaseUrl = $base;
+        $this->line('API: ' . CheckpointApi::endpoint($base));
 
         return true;
     }
@@ -40,7 +40,7 @@ trait SendsCheckpointRecords
     private function sendRecordsToApi(array $records): int
     {
         try {
-            $response = CheckpointApi::post($this->checkpointEndpoint, $records);
+            $response = CheckpointApi::post($this->checkpointBaseUrl, $records);
         } catch (Throwable $e) {
             $this->apiFailures++;
             $this->error('❌ API request xatosi: ' . $e->getMessage());

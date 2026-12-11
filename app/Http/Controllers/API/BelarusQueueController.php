@@ -19,6 +19,9 @@ class BelarusQueueController extends Controller
 {
     public const PENDING_KEY = 'belarus-queue:pending:';
 
+    /** Zonaning oxirgi to'liq javobi — scrape:belarus-queue uni API'ga yuboradi (belarus:queue-sync o'chirmaydi) */
+    public const LATEST_KEY = 'belarus-queue:latest:';
+
     public function ingest(Request $request): JsonResponse
     {
         $token = (string) config('belarus_queue.ingest_token');
@@ -39,7 +42,9 @@ class BelarusQueueController extends Controller
             return response()->json(['ok' => false, 'zone' => $zone, 'error' => 'empty queue'], 422);
         }
 
-        Cache::put(self::PENDING_KEY . $zone, ['received_at' => now()->getTimestamp(), 'data' => $data], now()->addHours(2));
+        $item = ['received_at' => now()->getTimestamp(), 'data' => $data];
+        Cache::put(self::PENDING_KEY . $zone, $item, now()->addHours(2));
+        Cache::put(self::LATEST_KEY . $zone, $item, now()->addHours(3));
 
         return response()->json(['ok' => true, 'zone' => $zone, 'trucks' => count($data['truckLiveQueue'] ?? [])]);
     }

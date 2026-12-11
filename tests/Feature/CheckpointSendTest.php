@@ -2,16 +2,20 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\API\BelarusQueueController;
 use App\Jobs\RunOperationJob;
 use App\Models\JobRun;
 use App\Models\Setting;
 use App\Models\User;
 use App\Support\Checkpoints\CheckpointApi;
 use Database\Seeders\PermissionSeeder;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Sleep;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -198,5 +202,126 @@ class CheckpointSendTest extends TestCase
                 ['label' => 'Zitic', 'state' => 'ok'],
                 ['label' => 'Turkiya', 'state' => 'failed'],
             ]);
+    }
+
+    public function test_auto_send_posts_to_izitruck_with_its_own_key_and_records_run(): void
+    {
+        Setting::put(CheckpointApi::AUTO_KEY, 'izitruck-key');
+
+        Http::fake([
+            self::TURKEY => Http::response($this->turkeyPage()),
+            'izitruck.uz/*' => Http::response(['written' => 2]),
+            '*' => Http::response('', 500),
+        ]);
+
+        // faqat Turkiya — qolganlari bu testga kerak emas
+        config(['operations.operations.checkpoint-send.commands' => [['scrape:turkey-command', ['--api-url' => '{url}']]]]);
+
+        $this->artisan('checkpoint:auto-send')->assertSuccessful();
+
+        $run = JobRun::sole();
+        $this->assertSame(['url' => 'https://izitruck.uz', 'auto' => true], $run->params);
+        $this->assertSame(JobRun::SUCCESS, $run->status);
+        $this->assertStringNotContainsString('izitruck-key', $run->output);
+
+        Http::assertSent(fn (Request $request) => $request->url() === 'https://izitruck.uz/api/checkpoints/queue-records'
+            && $request->header('X-API-KEY') === ['izitruck-key']);
+    }
+
+    public function test_auto_send_does_nothing_when_disabled_or_already_running(): void
+    {
+        Http::fake();
+
+        Setting::put(CheckpointApi::AUTO_ENABLED, '0');
+        $this->artisan('checkpoint:auto-send')->assertSuccessful();
+        $this->assertSame(0, JobRun::count());
+
+        Setting::put(CheckpointApi::AUTO_ENABLED, '1');
+        JobRun::create(['operation' => 'checkpoint-send', 'status' => JobRun::RUNNING, 'params' => ['url' => 'https://x.ngrok-free.app']]);
+        $this->artisan('checkpoint:auto-send')->assertSuccessful();
+        $this->assertSame(1, JobRun::count());
+        Http::assertNothingSent();
+    }
+
+    public function test_manual_urls_keep_the_env_key(): void
+    {
+        Setting::put(CheckpointApi::AUTO_KEY, 'izitruck-key');
+
+        $this->assertSame('izitruck-key', CheckpointApi::apiKeyFor('https://izitruck.uz'));
+        $this->assertSame('secret-key', CheckpointApi::apiKeyFor('https://abcd.ngrok-free.app'));
+    }
+
+    public function test_save_auto_settings_never_returns_the_key(): void
+    {
+        $user = $this->user();
+
+        $this->actingAs($user)->postJson(route('checkpoint-send.auto'), ['url' => 'izitruck.uz', 'key' => 'abcdef123456', 'enabled' => false])
+            ->assertOk()
+            ->assertJsonPath('auto.key_hint', '…3456')
+            ->assertJsonPath('auto.enabled', false)
+            ->assertDontSee('abcdef123456');
+
+        $this->assertSame('abcdef123456', CheckpointApi::autoKey());
+        $this->assertFalse(CheckpointApi::autoEnabled());
+
+        // bo'sh kalit — saqlangani o'zgarmaydi; clear_key — o'chiriladi
+        $this->actingAs($user)->postJson(route('checkpoint-send.auto'), ['url' => 'izitruck.uz', 'key' => '', 'enabled' => true])->assertOk();
+        $this->assertSame('abcdef123456', CheckpointApi::autoKey());
+
+        $this->actingAs($user)->postJson(route('checkpoint-send.auto'), ['url' => 'izitruck.uz', 'clear_key' => true, 'enabled' => true])->assertOk();
+        $this->assertNull(CheckpointApi::autoKey());
+
+        $this->actingAs($user)->get(route('checkpoint-send.index'))->assertOk()->assertSee('https://izitruck.uz');
+    }
+
+    public function test_belarus_uses_fresh_browser_data_when_direct_api_is_empty(): void
+    {
+        $this->travelTo('2026-12-11 10:00:00');
+
+        // autos — eski (migratsiyasiz) jadval, prod'da bor
+        Schema::create('autos', function (Blueprint $table) {
+            $table->id();
+            $table->string('state_number');
+            $table->string('company_name')->nullable();
+            $table->string('phone')->nullable();
+            $table->timestamps();
+        });
+
+        $queue = fn (string $id) => [
+            'info' => ['id' => $id],
+            'truckLiveQueue' => [
+                ['regnum' => '01A123BC', 'status' => 2, 'registration_date' => '2026-12-11 08:15:00'],
+                ['regnum' => '40B555CD', 'status' => 1, 'registration_date' => '2026-12-11 08:20:00'],
+            ],
+        ];
+
+        Cache::put(BelarusQueueController::LATEST_KEY . 'benyakoni', [
+            'received_at' => now()->subMinutes(20)->getTimestamp(),
+            'data' => $queue('53d94097-2b34-11ec-8467-ac1f6bf889c0'),
+        ]);
+        // eskirgan — yuborilmaydi
+        Cache::put(BelarusQueueController::LATEST_KEY . 'kamennii-log', [
+            'received_at' => now()->subHours(2)->getTimestamp(),
+            'data' => $queue('b60677d4-8a00-4f93-a781-e129e1692a03'),
+        ]);
+
+        Http::fake([
+            'belarusborder.by/*' => Http::response(['info' => [], 'truckLiveQueue' => []]),
+            'izitruck.uz/*' => Http::response(['written' => 1]),
+        ]);
+
+        $this->artisan('scrape:belarus-queue', ['--api-url' => 'https://izitruck.uz'])->assertSuccessful();
+
+        $sent = Http::recorded(fn (Request $request) => str_contains($request->url(), 'izitruck.uz'))->values();
+        $this->assertCount(1, $sent);
+        $this->assertSame(['01A123BC'], array_column($sent[0][0]['records'], 'plate_number'));
+        $this->assertSame('53d94097-2b34-11ec-8467-ac1f6bf889c0', $sent[0][0]['records'][0]['checkpoint_external_id']);
+    }
+
+    public function test_belarus_fails_when_no_zone_has_data(): void
+    {
+        Http::fake(['belarusborder.by/*' => Http::response(['info' => [], 'truckLiveQueue' => []])]);
+
+        $this->artisan('scrape:belarus-queue', ['--api-url' => 'https://izitruck.uz'])->assertFailed();
     }
 }

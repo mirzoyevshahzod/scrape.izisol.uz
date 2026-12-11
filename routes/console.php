@@ -64,6 +64,14 @@ Schedule::command('scrape:html')
     ->withoutOverlapping()
     ->onFailure($recordFailure('scrape:html'));
 
+// Chegara navbatlari (Qozoq, Belarus, Zitic, Turkiya) -> izitruck.uz API'si.
+// Manzil, kalit va yoqish/o'chirish — "Ngrok'ga yuborish" sahifasida.
+// Fonda: Qoldau sahifalari uzoq, soatlik CRM import kutib qolmasin.
+Schedule::command('checkpoint:auto-send')
+    ->hourly()
+    ->withoutOverlapping(240)
+    ->runInBackground();
+
 Schedule::command('crm:daily-import', ['--notify'])
     ->hourly()
     ->withoutOverlapping()

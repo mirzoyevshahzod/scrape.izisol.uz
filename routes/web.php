@@ -45,6 +45,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/url', [CheckpointSendController::class, 'saveUrl'])->name('url');
         Route::post('/start', [CheckpointSendController::class, 'start'])->name('start');
         Route::post('/ping', [CheckpointSendController::class, 'ping'])->name('ping');
+        Route::post('/auto', [CheckpointSendController::class, 'saveAuto'])->name('auto');
+        Route::post('/auto/ping', [CheckpointSendController::class, 'pingAuto'])->name('auto.ping');
+        Route::post('/auto/start', [CheckpointSendController::class, 'startAuto'])->name('auto.start');
         Route::get('/runs', [CheckpointSendController::class, 'runs'])->name('runs');
         Route::get('/runs/{run}', [CheckpointSendController::class, 'show'])->name('show');
     });

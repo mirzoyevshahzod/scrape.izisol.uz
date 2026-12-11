@@ -15,12 +15,24 @@ use Throwable;
  * Domen (masalan ngrok: https://abcd-1-2-3-4.ngrok-free.app) "Ngrok'ga
  * yuborish" sahifasida saqlanadi (settings jadvali); saqlanmagan bo'lsa
  * .env'dagi CHECKPOINT_SCRAPER_URL. Yo'l doim PATH.
+ *
+ * Har soatlik avtomatik yuborish (checkpoint:auto-send) o'z manzili
+ * (standart: izitruck.uz) va API kaliti bilan — ular ham shu sahifada
+ * saqlanadi. Kalit saqlanmagan bo'lsa .env'dagi CHECKPOINT_SCRAPER_API_KEY.
  */
 final class CheckpointApi
 {
     public const SETTING = 'checkpoint_api_url';
 
     public const PATH = '/api/checkpoints/queue-records';
+
+    public const AUTO_URL = 'checkpoint_auto_url';
+
+    public const AUTO_KEY = 'checkpoint_auto_key';
+
+    public const AUTO_ENABLED = 'checkpoint_auto_enabled';
+
+    public const DEFAULT_AUTO_URL = 'https://izitruck.uz';
 
     /** Saqlangan domen, masalan "https://abcd.ngrok-free.app" (yo'q bo'lsa null) */
     public static function baseUrl(): ?string
@@ -32,6 +44,37 @@ final class CheckpointApi
     public static function save(string $baseUrl): void
     {
         Setting::put(self::SETTING, $baseUrl);
+    }
+
+    /** Har soatda yuboriladigan manzil */
+    public static function autoUrl(): string
+    {
+        return self::normalize(Setting::get(self::AUTO_URL)) ?? self::DEFAULT_AUTO_URL;
+    }
+
+    /** Avtomatik yuborish uchun saqlangan API kaliti (yo'q bo'lsa null — .env'dagisi ishlatiladi) */
+    public static function autoKey(): ?string
+    {
+        return filled($key = Setting::get(self::AUTO_KEY)) ? $key : null;
+    }
+
+    public static function autoEnabled(): bool
+    {
+        return Setting::get(self::AUTO_ENABLED, '1') === '1';
+    }
+
+    /**
+     * Manzilga mos API kaliti: avtomatik yuborish manzili uchun o'z kaliti
+     * (saqlangan bo'lsa), qolganlariga .env'dagi. Kalit buyruq parametrlariga
+     * qo'yilmaydi — aks holda ishlar tarixidagi log'da ko'rinib qolardi.
+     */
+    public static function apiKeyFor(string $baseUrl): string
+    {
+        if ($baseUrl === self::autoUrl() && ($key = self::autoKey()) !== null) {
+            return $key;
+        }
+
+        return (string) config('services.checkpoint_scraper.api_key');
     }
 
     public static function endpoint(string $baseUrl): string
@@ -74,11 +117,11 @@ final class CheckpointApi
      * Recordlarni yuboradi: ulanish xatosi yoki 5xx bo'lsa 3 marta urinadi;
      * baribir ulanib bo'lmasa istisno otadi, HTTP xato javobini qaytaradi.
      */
-    public static function post(string $endpoint, array $records, int $timeout = 60): Response
+    public static function post(string $baseUrl, array $records, int $timeout = 60): Response
     {
-        return self::request($timeout)
+        return self::request($baseUrl, $timeout)
             ->retry(3, 1000, fn (Throwable $e) => ! $e instanceof RequestException || $e->response->serverError(), throw: false)
-            ->post($endpoint, ['records' => $records]);
+            ->post(self::endpoint($baseUrl), ['records' => $records]);
     }
 
     /**
@@ -93,7 +136,7 @@ final class CheckpointApi
         $started = microtime(true);
 
         try {
-            $response = self::request(15)->post(self::endpoint($baseUrl), ['records' => []]);
+            $response = self::request($baseUrl, 15)->post(self::endpoint($baseUrl), ['records' => []]);
         } catch (Throwable $e) {
             return self::pingResult(false, $started, null, 'Ulanib bo\'lmadi: ' . $e->getMessage());
         }
@@ -103,7 +146,7 @@ final class CheckpointApi
 
         [$ok, $message] = match (true) {
             $ngrokError !== '' => [false, "ngrok tunneli ishlamayapti ({$ngrokError}) — ngrok'ni qayta ishga tushirib, yangi URL'ni kiriting."],
-            in_array($status, [401, 403], true) => [false, "API kaliti qabul qilinmadi (HTTP {$status}) — .env'dagi CHECKPOINT_SCRAPER_API_KEY'ni tekshiring."],
+            in_array($status, [401, 403], true) => [false, "API kaliti qabul qilinmadi (HTTP {$status}) — to'g'ri kalitni kiriting."],
             $status === 404 => [false, 'Manzil topildi, lekin ' . self::PATH . ' yo\'li yo\'q (HTTP 404).'],
             $response->successful(), $status === 422 => [true, "API javob berdi (HTTP {$status})."],
             default => [false, "API xato qaytardi (HTTP {$status})."],
@@ -112,12 +155,12 @@ final class CheckpointApi
         return self::pingResult($ok, $started, $status, $message);
     }
 
-    private static function request(int $timeout)
+    private static function request(string $baseUrl, int $timeout)
     {
         return Http::timeout($timeout)
             ->acceptJson()
             ->withHeaders([
-                'X-API-KEY' => (string) config('services.checkpoint_scraper.api_key'),
+                'X-API-KEY' => self::apiKeyFor($baseUrl),
                 // ngrok-free brauzer ogohlantirish sahifasini chiqarmasin
                 'ngrok-skip-browser-warning' => '1',
             ]);

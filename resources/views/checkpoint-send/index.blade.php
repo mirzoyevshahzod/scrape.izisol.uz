@@ -110,6 +110,46 @@
         </div>
     </div>
 
+    <div class="card mb-4">
+        <div class="card-header d-flex align-items-center justify-content-between gap-2 flex-wrap">
+            <span><i class="fas fa-clock me-2 text-muted"></i>Har soatda avtomatik yuborish</span>
+            <span id="auto-badge"></span>
+        </div>
+        <div class="card-body">
+            <form id="auto-form" class="row g-3 align-items-end">
+                <div class="col-lg-5">
+                    <label class="form-label small text-muted" for="auto-url">Manzil</label>
+                    <input type="text" class="form-control" id="auto-url" autocomplete="off" spellcheck="false" value="{{ $auto['url'] }}">
+                </div>
+                <div class="col-lg-4">
+                    <label class="form-label small text-muted" for="auto-key">API kaliti (X-API-KEY)</label>
+                    <input type="password" class="form-control" id="auto-key" autocomplete="new-password" spellcheck="false">
+                    <div class="form-check small mt-1 d-none" id="auto-clear-wrap">
+                        <input class="form-check-input" type="checkbox" id="auto-clear">
+                        <label class="form-check-label" for="auto-clear">Saqlangan kalitni o'chirish (.env'dagisi ishlatiladi)</label>
+                    </div>
+                </div>
+                <div class="col-lg-3">
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" role="switch" id="auto-enabled" @checked($auto['enabled'])>
+                        <label class="form-check-label" for="auto-enabled">Har soatda yuborish</label>
+                    </div>
+                </div>
+                <div class="col-12 d-flex flex-wrap gap-2 align-items-center">
+                    <button type="submit" class="btn btn-primary" id="auto-save-btn"><i class="fas fa-floppy-disk me-1"></i>Saqlash</button>
+                    <button type="button" class="btn btn-light" id="auto-ping-btn"><i class="fas fa-plug-circle-check me-1"></i>Tekshirish</button>
+                    <button type="button" class="btn btn-light" id="auto-start-btn"><i class="fas fa-paper-plane me-1"></i>Hozir yuborish</button>
+                    <span id="auto-status"></span>
+                </div>
+            </form>
+            <div class="small text-muted mt-3">
+                Har soat boshida Qozoq, Belarus, Zitic va Turkiya scraping'lari <code id="auto-endpoint">{{ $auto['endpoint'] }}</code> manziliga yuboriladi.
+                Belarus ma'lumoti ofis kompyuteridagi brauzerdan keladi (oxirgi 90 daqiqadagisi) — captcha yechilmagan bo'lsa, faqat Belarus o'tkazib yuboriladi.
+                "Tekshirish" va "Hozir yuborish" saqlangan sozlamalar bilan ishlaydi.
+            </div>
+        </div>
+    </div>
+
     <div class="card">
         <div class="card-header"><i class="fas fa-clock-rotate-left me-2 text-muted"></i>Ishlar tarixi</div>
         <div class="table-responsive">
@@ -153,7 +193,12 @@
         (function () {
             const PATH = @json($path);
 
+            let auto = @json($auto);
+
             const urls = {
+                autoSave: @json(route('checkpoint-send.auto')),
+                autoPing: @json(route('checkpoint-send.auto.ping')),
+                autoStart: @json(route('checkpoint-send.auto.start')),
                 save: @json(route('checkpoint-send.url')),
                 start: @json(route('checkpoint-send.start')),
                 ping: @json(route('checkpoint-send.ping')),
@@ -297,6 +342,89 @@
                 }
             });
 
+            // ---------- Avtomatik yuborish ----------
+            function renderAuto() {
+                document.getElementById('auto-badge').replaceChildren(el('span',
+                    'badge ' + (auto.enabled ? 'bg-success-subtle text-success-emphasis' : 'bg-secondary-subtle text-secondary-emphasis'),
+                    auto.enabled ? 'Yoqilgan' : 'O\'chirilgan'));
+                document.getElementById('auto-endpoint').textContent = auto.endpoint;
+                document.getElementById('auto-key').value = '';
+                document.getElementById('auto-key').placeholder = auto.key_hint
+                    ? 'Saqlangan (' + auto.key_hint + ') — o\'zgartirish uchun yangisini kiriting'
+                    : '.env\'dagi kalit ishlatiladi — boshqasi kerak bo\'lsa kiriting';
+                document.getElementById('auto-clear').checked = false;
+                document.getElementById('auto-clear-wrap').classList.toggle('d-none', !auto.key_hint);
+            }
+
+            async function postJson(url, payload) {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload || {}),
+                });
+                const data = await response.json().catch(function () { return {}; });
+
+                if (!response.ok) {
+                    const firstError = data.errors ? Object.values(data.errors)[0][0] : null;
+                    throw new Error(firstError || data.message || 'Xatolik: HTTP ' + response.status);
+                }
+
+                return data;
+            }
+
+            function withButton(button, action) {
+                return async function (e) {
+                    if (e) e.preventDefault();
+                    button.disabled = true;
+                    try {
+                        await action();
+                    } catch (error) {
+                        uiToast(error.message, 'danger');
+                    } finally {
+                        button.disabled = false;
+                    }
+                };
+            }
+
+            const autoSaveBtn = document.getElementById('auto-save-btn');
+            document.getElementById('auto-form').addEventListener('submit', withButton(autoSaveBtn, async function () {
+                const data = await postJson(urls.autoSave, {
+                    url: document.getElementById('auto-url').value.trim(),
+                    key: document.getElementById('auto-key').value.trim(),
+                    clear_key: document.getElementById('auto-clear').checked,
+                    enabled: document.getElementById('auto-enabled').checked,
+                });
+                auto = data.auto;
+                document.getElementById('auto-url').value = auto.url;
+                renderAuto();
+                uiToast(data.message, 'success');
+            }));
+
+            const autoPingBtn = document.getElementById('auto-ping-btn');
+            autoPingBtn.addEventListener('click', withButton(autoPingBtn, async function () {
+                const status = document.getElementById('auto-status');
+                status.replaceChildren(el('span', 'text-muted small', 'Tekshirilmoqda…'));
+                try {
+                    const data = await postJson(urls.autoPing);
+                    status.replaceChildren(el('span',
+                        'badge text-wrap text-start ' + (data.ok ? 'bg-success-subtle text-success-emphasis' : 'bg-danger-subtle text-danger-emphasis'),
+                        (data.ok ? '✅ ' : '❌ ') + data.message + ' · ' + data.ms + ' ms'));
+                } catch (error) {
+                    status.replaceChildren();
+                    throw error;
+                }
+            }));
+
+            const autoStartBtn = document.getElementById('auto-start-btn');
+            autoStartBtn.addEventListener('click', withButton(autoStartBtn, async function () {
+                const data = await postJson(urls.autoStart);
+                uiToast(data.message, 'success');
+                refresh();
+                openOutput(data.run.id);
+            }));
+
+            renderAuto();
+
             // ---------- Ishlar tarixi ----------
             function renderRuns(runs) {
                 const body = document.getElementById('runs-body');
@@ -319,6 +447,7 @@
                     if (!run.active && run.duration !== null) statusCell.append(el('div', 'small text-muted', duration(run.duration)));
 
                     const stepsCell = el('td');
+                    if (run.auto) stepsCell.append(el('div', 'small text-muted mb-1', '⏱ Avtomatik'));
                     stepsCell.append(stepPills(run.steps));
 
                     const urlCell = el('td', 'd-none d-lg-table-cell');
@@ -338,7 +467,7 @@
                         statusCell,
                         stepsCell,
                         urlCell,
-                        el('td', 'd-none d-md-table-cell', run.user || '—'),
+                        el('td', 'd-none d-md-table-cell', run.user || (run.auto ? 'Jadval' : '—')),
                         el('td', 'text-muted small d-none d-sm-table-cell', run.started_at || run.created_at),
                         actions
                     );
@@ -355,6 +484,7 @@
                     renderRuns(data.runs);
                     running = data.runs.some(function (run) { return run.active; });
                     preview();
+                    autoStartBtn.disabled = running;
                     document.getElementById('worker-warning').classList.toggle('d-none',
                         !data.runs.some(function (run) { return run.status === 'queued' && run.queued_seconds > 60; }));
 

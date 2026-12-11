@@ -3,13 +3,19 @@
 namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\SendsCheckpointRecords;
+use App\Http\Controllers\API\BelarusQueueController;
+use App\Services\DeclarantQueue;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use App\Models\Auto;
 
 class ScrapeBelarusCommand extends Command
 {
     use SendsCheckpointRecords;
+
+    /** Brauzerdan kelgan javob shundan eski bo'lsa yuborilmaydi (kengaytma har 30 daqiqada yangilaydi) */
+    private const BROWSER_DATA_MAX_MINUTES = 90;
 
     protected $signature = 'scrape:belarus-queue
         {--api-url= : Natijalar yuboriladigan domen (berilmasa "Ngrok\'ga yuborish" sahifasida saqlangani)}';
@@ -47,6 +53,7 @@ class ScrapeBelarusCommand extends Command
 
         $totalFound = 0;
         $totalSent = 0;
+        $missingZones = 0;
 
         foreach ($this->zones as $zone) {
 
@@ -60,41 +67,13 @@ class ScrapeBelarusCommand extends Command
             $this->info("Checkpoint ID: {$checkpointId}");
             $this->info('========================================');
 
-            try {
-                $response = Http::timeout(60)
-                    ->retry(3, 1000)
-                    ->acceptJson()
-                    ->get(
-                        'https://belarusborder.by/info/monitoring-new',
-                        [
-                            'token' => 'test',
-                            'checkpointId' => $checkpointId,
-                        ]
-                    );
+            $data = $this->zoneData($checkpointId);
 
-            } catch (\Throwable $e) {
-
-                $this->error(
-                    'API request xatosi: ' . $e->getMessage()
-                );
+            if ($data === null) {
+                $missingZones++;
 
                 continue;
             }
-
-            if (!$response->successful()) {
-
-                $this->error(
-                    'Belarus API HTTP error: ' . $response->status()
-                );
-
-                $this->error(
-                    'Response: ' . $response->body()
-                );
-
-                continue;
-            }
-
-            $data = $response->json();
 
             $records = [];
 
@@ -254,6 +233,61 @@ class ScrapeBelarusCommand extends Command
         );
         $this->info('========================================');
 
+        if ($missingZones === count($this->zones)) {
+            $this->error('❌ Hech bir chegara bo\'yicha ma\'lumot yo\'q — ofis kompyuterida mon.declarant.by captcha\'sini yeching.');
+
+            return self::FAILURE;
+        }
+
         return $this->apiExitCode();
+    }
+
+    /**
+     * Zona navbati: avval to'g'ridan-to'g'ri belarusborder.by API'si (Cloudflare
+     * Turnstile qo'yilgandan beri ro'yxatlari bo'sh qaytadi), bo'sh bo'lsa —
+     * captcha'ni odam yechgan brauzerdan kelgan oxirgi javob
+     * (BelarusQueueController), agar u BROWSER_DATA_MAX_MINUTES'dan eski bo'lmasa.
+     */
+    private function zoneData(string $checkpointId): ?array
+    {
+        try {
+            $response = Http::timeout(20)
+                ->acceptJson()
+                ->get('https://belarusborder.by/info/monitoring-new', [
+                    'token' => 'test',
+                    'checkpointId' => $checkpointId,
+                ]);
+
+            if ($response->successful() && is_array($data = $response->json()) && DeclarantQueue::hasData($data)) {
+                $this->line('Manba: belarusborder.by API');
+
+                return $data;
+            }
+
+            $this->line('belarusborder.by API ma\'lumot bermadi (HTTP ' . $response->status() . ') — brauzerdan kelgani olinadi.');
+        } catch (\Throwable $e) {
+            $this->line('belarusborder.by API\'ga ulanib bo\'lmadi — brauzerdan kelgani olinadi.');
+        }
+
+        $zone = DeclarantQueue::zoneByCheckpoint($checkpointId);
+        $latest = $zone ? Cache::get(BelarusQueueController::LATEST_KEY . $zone) : null;
+
+        if (! $latest) {
+            $this->error('❌ Brauzerdan ma\'lumot kelmagan — ofis kompyuterida mon.declarant.by captcha\'sini yeching.');
+
+            return null;
+        }
+
+        $age = (int) floor((now()->getTimestamp() - $latest['received_at']) / 60);
+
+        if ($age > self::BROWSER_DATA_MAX_MINUTES) {
+            $this->error("❌ Brauzerdan kelgan oxirgi ma'lumot {$age} daqiqa oldin (" . date('d.m H:i', $latest['received_at']) . ') — eskirgan, yuborilmadi. Captcha\'ni yeching.');
+
+            return null;
+        }
+
+        $this->line("Manba: brauzer (mon.declarant.by), {$age} daqiqa oldin kelgan");
+
+        return $latest['data'];
     }
 }
